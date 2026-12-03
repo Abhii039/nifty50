@@ -18819,6 +18819,10 @@
 [
 "2026-12-02",
 25670.0
+],
+[
+"2026-12-03",
+25648.5
 ]
 ],
 "predictions": [
@@ -19637,6 +19641,16 @@
 "for_date": "2026-12-03",
 "ref_close": 25670.0,
 "pred_next": 25679.51,
+"actual": 25648.5,
+"dir_hit": false,
+"abs_err": 31.01,
+"pct_err": 0.121
+},
+{
+"made_on": "2026-12-03",
+"for_date": "2026-12-04",
+"ref_close": 25648.5,
+"pred_next": 25639.01,
 "actual": null,
 "dir_hit": null
 }
