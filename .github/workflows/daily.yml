@@ -2,8 +2,9 @@ name: Daily Nifty Update
 
 on:
   schedule:
-    # 13:30 UTC = 19:00 IST, Monday-Friday. GitHub cron is best-effort and
-    # may run late; that is fine for a once-a-day job.
+    # 03:15 UTC = 08:45 IST, Monday-Friday (pre-market: overnight US cues)
+    - cron: '15 3 * * 1-5'
+    # 13:30 UTC = 19:00 IST, Monday-Friday (post-market: Nifty close + scoring)
     - cron: '30 13 * * 1-5'
   workflow_dispatch:   # lets you run it manually from the Actions tab
 
@@ -26,11 +27,19 @@ jobs:
         id: fetch
         run: python fetch_close.py
 
+      - name: Fetch pre-market US cues (if no new Nifty close)
+        id: premarket
+        if: steps.fetch.outputs.date == ''
+        run: python fetch_close.py --premarket
+
       - name: Rebuild app
         run: |
           if [ -n "${{ steps.fetch.outputs.date }}" ]; then
             echo "Adding ${{ steps.fetch.outputs.date }} ${{ steps.fetch.outputs.close }}"
-            python nifty_build.py --add "${{ steps.fetch.outputs.date }}" "${{ steps.fetch.outputs.close }}"
+            python nifty_build.py --add "${{ steps.fetch.outputs.date }}" "${{ steps.fetch.outputs.close }}" "${{ steps.fetch.outputs.ohlc }}"
+          elif [ -n "${{ steps.premarket.outputs.us_ret }}" ]; then
+            echo "Pre-market update for ${{ steps.premarket.outputs.date }} (us_ret=${{ steps.premarket.outputs.us_ret }})"
+            python nifty_build.py --premarket "${{ steps.premarket.outputs.date }}" "${{ steps.premarket.outputs.us_ret }}"
           else
             echo "No new session - rebuilding from current state."
             python nifty_build.py
