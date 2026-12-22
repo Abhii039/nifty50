@@ -47246,7 +47246,8 @@ null
 25609.6,
 25247.8,
 0.0,
-13.38
+13.38,
+-0.006095
 ]
 ],
 "predictions": [
@@ -48227,9 +48228,9 @@ null
 "made_on": "2026-12-22",
 "for_date": "2026-12-23",
 "ref_close": 25446.3,
-"pred_next": 25448.06,
-"p_up": 0.4842,
-"regime": "two down days",
+"pred_next": 25351.93,
+"p_up": 0.3808,
+"regime": "us down >0.5%",
 "actual": null,
 "dir_hit": null
 }
