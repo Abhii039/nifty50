@@ -47248,6 +47248,15 @@ null
 0.0,
 13.38,
 -0.006095
+],
+[
+"2026-12-23",
+25451.3,
+25409.6,
+25517.4,
+25312.4,
+0.0,
+13.12
 ]
 ],
 "predictions": [
@@ -48231,6 +48240,19 @@ null
 "pred_next": 25351.93,
 "p_up": 0.3808,
 "regime": "us down >0.5%",
+"actual": 25451.3,
+"dir_hit": false,
+"abs_err": 99.37,
+"pct_err": 0.39,
+"brier": 0.38341
+},
+{
+"made_on": "2026-12-23",
+"for_date": "2026-12-24",
+"ref_close": 25451.3,
+"pred_next": 25467.0,
+"p_up": 0.5323,
+"regime": "plain",
 "actual": null,
 "dir_hit": null
 }
