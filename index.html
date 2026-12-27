@@ -98,6 +98,7 @@ const macdBull=m.line[N-1]>m.signal[N-1];
 const hi52=Math.max(...closes.slice(-250)),lo52=Math.min(...closes.slice(-250));
 const fdates=futureDates(dates[N-1],PROJ_DAYS);
 </script><script>
+const SIGNAL={"p_o2c": 0.4912, "edge": -0.0088, "min_edge": 0.08, "window": 750, "train_n": 750, "signal": "NO TRADE", "opt_type": null, "features": {"us_ret": 0.00709, "has_us": 1.0, "r1": -0.00674, "r2": 0.0002, "r5": -0.01391, "close_pos": -0.38734, "vix": -0.24, "vix_chg": -0.03963, "gap_prev": 0.00154}, "weights": {"us_ret": -0.1339, "has_us": 0.0893, "r1": -0.1478, "r2": 0.0724, "r5": -0.1337, "close_pos": -0.0001, "vix": 0.1605, "vix_chg": 0.0769, "gap_prev": 0.1781}};
 document.getElementById('sub').textContent=`Data ${dates[0]} → ${dates[N-1]} · ${N} sessions · Yahoo Finance ^NSEI`;
 document.getElementById('heroClose').textContent=fmt(last);
 document.getElementById('heroDate').textContent='Last close · '+dates[N-1];
@@ -112,7 +113,8 @@ document.getElementById('cards').innerHTML=`
   <div class="card"><div class="lbl">Volatility (ann.)</div><div class="val">${annVol.toFixed(1)}%</div><div class="sm">EWMA${VOL.vix?` · VIX ${VOL.vix.toFixed(1)}%`:''}</div></div>
   <div class="card"><div class="lbl">Trend</div><div class="val ${trendCls}">${trendSig}</div><div class="sm">vs SMA 50 / 200</div></div>
   <div class="card"><div class="lbl">52-week range</div><div class="val">${fmt(lo52)}–${fmt(hi52)}</div><div class="sm">${((last-lo52)/(hi52-lo52)*100).toFixed(0)}% from low</div></div>
-  <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>`;
+  <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>
+  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Option setup (O&rarr;C)</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(1)}% O&rarr;C · view simulator &rarr;</div></div>`;
 // gauge
 let sc=0;
 sc+=last>s200[N-1]?25:-25; sc+=last>s50[N-1]?20:-20; sc+=goldenCross?15:-15;

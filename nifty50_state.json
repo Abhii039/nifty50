@@ -48280,5 +48280,26 @@ null
 "actual": null,
 "dir_hit": null
 }
+],
+"paper_trades": [
+{
+"made_on": "2026-12-24",
+"for_date": "2026-12-25",
+"signal": "NO TRADE",
+"opt_type": null,
+"p_o2c": 0.4912,
+"ref_close": 25280.4,
+"strike": null,
+"dte": 5,
+"iv": 0.126,
+"est_prem": 147.27,
+"theta_day": -12.62,
+"delta": -0.494,
+"breakeven": 25152.7,
+"actual_open": null,
+"actual_close": null,
+"dir_hit": null,
+"pnl_rs": null
+}
 ]
 }

@@ -13,7 +13,10 @@ import json, math, os, sys, collections
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, DIR)
-from nifty_build import predict_log_return, up_probability, ewma_sigma, regime, PRIOR   # shipped model
+from nifty_build import (predict_log_return, up_probability, ewma_sigma, regime, PRIOR,
+                         build_o2c_features, fit_o2c_logreg, pred_o2c_logreg,
+                         predict_o2c_signal, bs_price, O2C_WINDOW, O2C_L2,
+                         O2C_MIN_EDGE, O2C_DTE, O2C_RT_COST, LOT_SIZE)   # shipped model
 
 hist = json.load(open(os.path.join(DIR, 'nifty50_state.json'), encoding='utf-8'))['history']
 D = [h[0] for h in hist]
@@ -146,6 +149,7 @@ def main():
     holdout()
     vol()
     cone()
+    o2c_option()
 
     assert res['shipped model'] > res['old 120d drift'], 'model regressed vs old drift'
     assert res['shipped model'] > base, 'model no better than always predicting up'
@@ -282,6 +286,54 @@ def cone(H=30, LB=120):
               f'80% band covers {cov/n*100:5.1f}%   n={n}')
     assert out['full history'][0] > out['120d drift'][0], 'cone drift regressed'
     assert abs(out['full history'][1] - 80) < 3, 'cone band badly calibrated'
+
+
+def o2c_option():
+    """Walk-forward check of the tradable Open->Close intraday option model
+    (rolling 750d L2 LogReg, 5->4 DTE ATM, 1.5% RT cost, active when
+    |p - 0.5| >= 0.08). Verifies fast path matches predict_o2c_signal()."""
+    print(f'\ntradable Open->Close option model (roll{O2C_WINDOW}, |p-0.5|>={O2C_MIN_EDGE:.2f}):')
+    feats = [build_o2c_features(hist, i) for i in range(N)]
+    ys = [1 if (O[i + 1] and C[i + 1] > O[i + 1]) else 0 for i in range(N - 1)]
+    # Check app consistency on latest session
+    lo = max(5, N - 1 - O2C_WINDOW)
+    X_chk = [feats[j] for j in range(lo, N - 1) if O[j + 1]]
+    y_chk = [ys[j] for j in range(lo, N - 1) if O[j + 1]]
+    m_chk = fit_o2c_logreg(X_chk, y_chk, l2=O2C_L2)
+    p_chk = pred_o2c_logreg(m_chk, feats[N - 1])
+    app_sig = predict_o2c_signal(hist)
+    assert abs(p_chk - app_sig['p_o2c']) < 1e-3, f'O->C drifted from app: {p_chk} vs {app_sig["p_o2c"]}'
+
+    model = None
+    pnls, wins, dir_hits = [], 0, 0
+    for i in range(WARMUP, N - 1):
+        if model is None or (i - WARMUP) % 63 == 0:
+            lo_i = max(5, i - O2C_WINDOW)
+            X_i = [feats[j] for j in range(lo_i, i) if O[j + 1]]
+            y_i = [ys[j] for j in range(lo_i, i) if O[j + 1]]
+            model = fit_o2c_logreg(X_i, y_i, l2=O2C_L2)
+        p = pred_o2c_logreg(model, feats[i])
+        if abs(p - 0.5) < O2C_MIN_EDGE or not O[i + 1]:
+            continue
+        opt = 'C' if p > 0.5 else 'P'
+        dir_hits += ((C[i + 1] > O[i + 1]) == (opt == 'C'))
+        iv = (VIX[i] / 100.0) if (VIX[i] and VIX[i] > 0) else 0.16
+        K = round(O[i + 1] / 50.0) * 50.0
+        p_in = bs_price(O[i + 1], K, O2C_DTE / 365.0, 0.065, iv, opt)
+        p_out = bs_price(C[i + 1], K, (O2C_DTE - 1) / 365.0, 0.065, iv, opt)
+        pnl = (p_out - p_in - p_in * O2C_RT_COST) * LOT_SIZE
+        pnls.append(pnl)
+        if pnl > 0:
+            wins += 1
+    n = len(pnls)
+    tot = sum(pnls)
+    gw = sum(x for x in pnls if x > 0)
+    gl = -sum(x for x in pnls if x < 0)
+    pf = gw / gl if gl > 0 else float('inf')
+    print(f'  active trades {n} ({n/(N-1-WARMUP)*100:.1f}% of days)   dir {dir_hits/n*100:5.1f}%   '
+          f'win {wins/n*100:5.1f}%   avg ₹{tot/n:+.0f}   tot ₹{tot/100000:+.2f}L   PF {pf:.2f}')
+    assert tot > 0, 'roll750 O->C selective option model lost money'
+    assert pf > 1.0, 'roll750 O->C profit factor <= 1'
 
 
 if __name__ == '__main__':

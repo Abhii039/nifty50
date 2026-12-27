@@ -152,6 +152,18 @@ probability keeps its Brier skill and calibration, that EWMA stays sharper and
 calibrated, and that the cone's 80% band holds. It also asserts its own fast path
 still agrees with the function the app actually calls.
 
+## Intraday Option Setup (`Open → Close`, `roll750`) & Simulator
+
+The close-to-close model (`^GSPC` + domestic regimes) backtests at **59.7%** over 3,463 sessions (`2012-10-29` → `2026-12-04`, Brier `0.23784`, skill `+4.48%`), but most of that edge happens in the **09:15 IST opening gap** (70.6% gap accuracy vs. 49.4% tradable open-to-close).
+
+To evaluate actual tradable option buying, `nifty_build.py` also runs a separate **rolling 750-day (~3 yr) L2 Logistic Regression** trained strictly on **`Open → Close`** returns using 9 causal pre-open features (`us_ret`, `has_us`, `r1`, `r2`, `r5`, `close_pos`, `vix`, `vix_chg`, `gap_prev`):
+
+- Outputs **`NO TRADE`** whenever `|P(up O→C) − 50%| < 8%` (stays flat ~81% of days).
+- Walk-forward 1-day ATM option simulation (`5 DTE → 4 DTE`, lot `75`, `1.5%` RT cost): **643 trades**, **54.3%** dir, **46.2%** win rate, **avg +₹438/lot**, **total +₹2.81L**, **PF 1.33**.
+- `options.html` includes an interactive **Option Scenario & Payoff Simulator** (Greeks, breakeven, max loss, scenario P&L table, and Chart.js payoff diagram), and `predictions.html` auto-scores daily paper trades logged in `nifty50_state.json`.
+
+> Because window and threshold selection carries mild selection bias, treat this as a paper-trading tool — not guaranteed profit or investment advice.
+
 ## One-time setup
 
 1. Create a new **public** repo on GitHub (e.g. `nifty-fno-analyzer`).
@@ -167,8 +179,8 @@ Files: `index.html` (the app / Pages entry point), `nifty_build.py` (source of
 truth, regenerates the HTML), `fetch_close.py` (cloud data fetch),
 `nifty50_state.json` (price history + prediction log).
 
-State rows are `[date, close, open, high, low, volume, india_vix]`; older
-close-only rows still load. Volume is stored but nothing reads it yet &mdash; it
+State rows are `[date, close, open, high, low, volume, india_vix, us_ret]`; older
+shorter rows still load. Volume is stored but nothing reads it yet &mdash; it
 showed no usable next-day signal (55.3% up-rate after high-volume days, z=+0.7).
 
 Data source: Yahoo Finance (^NSEI and ^INDIAVIX), daily bars. Not affiliated

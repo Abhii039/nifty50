@@ -160,6 +160,151 @@ def next_trading_day(dstr):
         if d.weekday() < 5:
             return d.strftime('%Y-%m-%d')
 
+# ------------------------------------------------ O->C option model --------
+O2C_WINDOW = 750        # ~3 trading years rolling window
+O2C_L2 = 100.0          # L2 regularization strength
+O2C_MIN_EDGE = 0.08     # |p_o2c - 0.5| >= 0.08 (~19% of days active, rest flat)
+O2C_DTE = 5             # simulated weekly option DTE at entry
+O2C_RT_COST = 0.015     # 1.5% round-trip spread/slippage/charges of entry prem
+LOT_SIZE = 75
+FEAT_NAMES = ['us_ret', 'has_us', 'r1', 'r2', 'r5', 'close_pos', 'vix', 'vix_chg', 'gap_prev']
+
+def norm_cdf(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+def norm_pdf(x):
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+def bs_price(S, K, T, r, sig, opt_type):
+    if T <= 0 or sig <= 0 or S <= 0 or K <= 0:
+        return max(0.0, S - K) if opt_type == 'C' else max(0.0, K - S)
+    sqT = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sig * sig) * T) / (sig * sqT)
+    d2 = d1 - sig * sqT
+    if opt_type == 'C':
+        return S * norm_cdf(d1) - K * math.exp(-r * T) * norm_cdf(d2)
+    return K * math.exp(-r * T) * norm_cdf(-d2) - S * norm_cdf(-d1)
+
+def bs_greeks(S, K, T, r, sig, opt_type):
+    price = bs_price(S, K, T, r, sig, opt_type)
+    if T <= 0 or sig <= 0 or S <= 0 or K <= 0:
+        delta = (1.0 if S > K else 0.0) if opt_type == 'C' else (-1.0 if S < K else 0.0)
+        return {'price': price, 'delta': delta, 'gamma': 0.0, 'theta_day': 0.0, 'vega_1pct': 0.0}
+    sqT = math.sqrt(T)
+    d1 = (math.log(S / K) + (r + 0.5 * sig * sig) * T) / (sig * sqT)
+    d2 = d1 - sig * sqT
+    pdf = norm_pdf(d1)
+    gamma = pdf / (S * sig * sqT)
+    vega_1pct = S * pdf * sqT * 0.01
+    if opt_type == 'C':
+        delta = norm_cdf(d1)
+        theta_yr = -(S * pdf * sig) / (2.0 * sqT) - r * K * math.exp(-r * T) * norm_cdf(d2)
+    else:
+        delta = norm_cdf(d1) - 1.0
+        theta_yr = -(S * pdf * sig) / (2.0 * sqT) + r * K * math.exp(-r * T) * norm_cdf(-d2)
+    return {
+        'price': price,
+        'delta': delta,
+        'gamma': gamma,
+        'theta_day': theta_yr / 365.0,
+        'vega_1pct': vega_1pct,
+    }
+
+def _sigmoid(z):
+    if z > 35:
+        return 1.0
+    if z < -35:
+        return 0.0
+    return 1.0 / (1.0 + math.exp(-z))
+
+def build_o2c_features(rows, i):
+    """9 causal features available before NSE 09:15 open on session i+1."""
+    row = rows[i]
+    us = row[7] if (len(row) > 7 and row[7] is not None) else 0.0
+    has_us = 1.0 if (len(row) > 7 and row[7] is not None) else 0.0
+    r1 = math.log(row[1] / rows[i - 1][1]) if i >= 1 else 0.0
+    r2 = math.log(rows[i - 1][1] / rows[i - 2][1]) if i >= 2 else 0.0
+    r5 = math.log(row[1] / rows[i - 5][1]) if i >= 5 else 0.0
+    cp = close_position(row)
+    cp_val = (cp - 0.5) if cp is not None else 0.0
+    vix_raw = row[6] if (len(row) > 6 and row[6] is not None) else None
+    vix_prev = rows[i - 1][6] if (i >= 1 and len(rows[i - 1]) > 6 and rows[i - 1][6] is not None) else None
+    vix = (vix_raw - 15.0) / 10.0 if vix_raw is not None else 0.0
+    vix_chg = (vix_raw - vix_prev) / vix_prev if (vix_raw and vix_prev) else 0.0
+    gap_prev = (math.log(row[2] / rows[i - 1][1])
+                if (i >= 1 and len(row) > 2 and row[2] and rows[i - 1][1]) else 0.0)
+    return [us, has_us, r1, r2, r5, cp_val, vix, vix_chg, gap_prev]
+
+def fit_o2c_logreg(X, y, l2=O2C_L2, epochs=60, lr=0.25):
+    n = len(X)
+    m = len(X[0])
+    means = [sum(row[j] for row in X) / n for j in range(m)]
+    stds = []
+    for j in range(m):
+        v = sum((row[j] - means[j]) ** 2 for row in X) / n
+        stds.append(math.sqrt(v) if v > 1e-12 else 1.0)
+    Xs = [[(row[j] - means[j]) / stds[j] for j in range(m)] for row in X]
+    w = [0.0] * m
+    sy = sum(y)
+    b = math.log((sy + 1) / (n - sy + 1))
+    for _ in range(epochs):
+        gw = [l2 * w[j] / n for j in range(m)]
+        gb = 0.0
+        for row, yi in zip(Xs, y):
+            p = _sigmoid(b + sum(w[j] * row[j] for j in range(m)))
+            diff = p - yi
+            gb += diff
+            for j in range(m):
+                gw[j] += diff * row[j]
+        b -= lr * gb / n
+        for j in range(m):
+            w[j] -= lr * gw[j] / n
+    return means, stds, w, b
+
+def pred_o2c_logreg(model, x):
+    means, stds, w, b = model
+    return _sigmoid(b + sum(w[j] * ((x[j] - means[j]) / stds[j]) for j in range(len(w))))
+
+def predict_o2c_signal(rows, window=O2C_WINDOW, l2=O2C_L2, min_edge=O2C_MIN_EDGE):
+    """Rolling 750d L2 Logistic Regression trained strictly on Open->Close
+    returns (O[j+1] -> C[j+1]) for j < len(rows)-1, predicting next session."""
+    n = len(rows)
+    if n < 100:
+        return {'p_o2c': 0.5, 'signal': 'NO TRADE', 'edge': 0.0, 'opt_type': None, 'features': {}}
+    lo = max(5, n - 1 - window)
+    X, y = [], []
+    for j in range(lo, n - 1):
+        op = rows[j + 1][2] if len(rows[j + 1]) > 2 else None
+        if not op:
+            continue
+        X.append(build_o2c_features(rows, j))
+        y.append(1 if rows[j + 1][1] > op else 0)
+    if len(X) < 50:
+        return {'p_o2c': 0.5, 'signal': 'NO TRADE', 'edge': 0.0, 'opt_type': None, 'features': {}}
+    model = fit_o2c_logreg(X, y, l2=l2)
+    x_now = build_o2c_features(rows, n - 1)
+    p = pred_o2c_logreg(model, x_now)
+    edge = p - 0.5
+    if edge >= min_edge:
+        sig, opt_type = 'BUY CALL', 'C'
+    elif edge <= -min_edge:
+        sig, opt_type = 'BUY PUT', 'P'
+    else:
+        sig, opt_type = 'NO TRADE', None
+    feat_map = {fn: round(x_now[idx], 5) for idx, fn in enumerate(FEAT_NAMES)}
+    weight_map = {fn: round(model[2][idx], 4) for idx, fn in enumerate(FEAT_NAMES)}
+    return {
+        'p_o2c': round(p, 4),
+        'edge': round(edge, 4),
+        'min_edge': min_edge,
+        'window': window,
+        'train_n': len(X),
+        'signal': sig,
+        'opt_type': opt_type,
+        'features': feat_map,
+        'weights': weight_map,
+    }
+
 # ------------------------------------------------------------- rebuild -----
 def rebuild(add=None, premarket=None):
     st = load_state()
@@ -225,6 +370,72 @@ def rebuild(add=None, premarket=None):
         'dir_hit':   None,
     })
 
+    st.setdefault('paper_trades', [])
+    by_row = {r[0]: r for r in hist}
+    # Score open paper trades against actual Open->Close of target date.
+    for t in st['paper_trades']:
+        if t.get('actual_close') is not None:
+            continue
+        hit = next((d for d in dates if d >= t['for_date']), None)
+        if hit is None:
+            continue
+        row = by_row[hit]
+        op = row[2] if len(row) > 2 else None
+        cl = row[1]
+        if not op:
+            continue
+        t['actual_open'] = op
+        t['actual_close'] = cl
+        if t.get('opt_type') in ('C', 'P'):
+            iv_t = t['iv']
+            dte_t = t.get('dte', O2C_DTE)
+            k_atm = round(op / 50.0) * 50.0
+            t['strike'] = k_atm
+            p_in = bs_price(op, k_atm, dte_t / 365.0, 0.065, iv_t, t['opt_type'])
+            p_out = bs_price(cl, k_atm, max(0.0, (dte_t - 1) / 365.0), 0.065, iv_t, t['opt_type'])
+            cost = p_in * O2C_RT_COST
+            pnl_pts = p_out - p_in - cost
+            t['entry_prem'] = round(p_in, 2)
+            t['exit_prem'] = round(p_out, 2)
+            t['cost_pts'] = round(cost, 2)
+            t['pnl_pts'] = round(pnl_pts, 2)
+            t['pnl_rs'] = round(pnl_pts * LOT_SIZE, 0)
+            t['dir_hit'] = bool((cl > op) == (t['opt_type'] == 'C'))
+        else:
+            t['dir_hit'] = None
+            t['pnl_rs'] = 0.0
+
+    sig_o2c = predict_o2c_signal(hist)
+    sig1d_now = ewma_sigma(hist)
+    vix_now = next((r[6] for r in reversed(hist) if len(r) > 6 and r[6]), None)
+    iv_now = (vix_now / 100.0) if vix_now else (sig1d_now * math.sqrt(252))
+    k_est = round(last_close / 50.0) * 50.0
+    opt_preview = sig_o2c['opt_type'] or ('C' if sig_o2c['p_o2c'] >= 0.5 else 'P')
+    g_est = bs_greeks(last_close, k_est, O2C_DTE / 365.0, 0.065, iv_now, opt_preview)
+    be_est = (k_est + g_est['price']) if opt_preview == 'C' else (k_est - g_est['price'])
+
+    st['paper_trades'] = [t for t in st['paper_trades']
+                          if not (t['for_date'] == fdate and t.get('actual_close') is None)]
+    st['paper_trades'].append({
+        'made_on':      last_date,
+        'for_date':     fdate,
+        'signal':       sig_o2c['signal'],
+        'opt_type':     sig_o2c['opt_type'],
+        'p_o2c':        sig_o2c['p_o2c'],
+        'ref_close':    last_close,
+        'strike':       k_est if sig_o2c['opt_type'] else None,
+        'dte':          O2C_DTE,
+        'iv':           round(iv_now, 4),
+        'est_prem':     round(g_est['price'], 2),
+        'theta_day':    round(g_est['theta_day'], 2),
+        'delta':        round(g_est['delta'], 3),
+        'breakeven':    round(be_est, 1),
+        'actual_open':  None,
+        'actual_close': None,
+        'dir_hit':      None,
+        'pnl_rs':       None,
+    })
+
     st['history'] = hist
     with open(STATE, 'w', encoding='utf-8') as f:
         json.dump(st, f, indent=0)
@@ -233,6 +444,7 @@ def rebuild(add=None, premarket=None):
     scored = [p for p in st['predictions'] if p['actual'] is not None]
     hits = sum(1 for p in scored if p['dir_hit'])
     print(f'Rebuilt 4 pages. {len(hist)} sessions through {last_date}. '
+          f'O->C signal: {sig_o2c["signal"]} (P={sig_o2c["p_o2c"]*100:.1f}%). '
           f'Predictions scored: {len(scored)}, directional hits: {hits}'
           + (f' ({hits/len(scored)*100:.0f}%).' if scored else '.'))
 
@@ -386,6 +598,7 @@ def page_overview():
       '<div class="panel"><h2>Signal Summary</h2><div class="tablewrap"><table id="sigTable">'
       '<thead><tr><th>Indicator</th><th>Value</th><th>Reading</th></tr></thead><tbody></tbody></table></div></div>')
     script = r'''<script>
+const SIGNAL=__SIGNAL__;
 document.getElementById('sub').textContent=`Data ${dates[0]} → ${dates[N-1]} · ${N} sessions · Yahoo Finance ^NSEI`;
 document.getElementById('heroClose').textContent=fmt(last);
 document.getElementById('heroDate').textContent='Last close · '+dates[N-1];
@@ -400,7 +613,8 @@ document.getElementById('cards').innerHTML=`
   <div class="card"><div class="lbl">Volatility (ann.)</div><div class="val">${annVol.toFixed(1)}%</div><div class="sm">EWMA${VOL.vix?` · VIX ${VOL.vix.toFixed(1)}%`:''}</div></div>
   <div class="card"><div class="lbl">Trend</div><div class="val ${trendCls}">${trendSig}</div><div class="sm">vs SMA 50 / 200</div></div>
   <div class="card"><div class="lbl">52-week range</div><div class="val">${fmt(lo52)}–${fmt(hi52)}</div><div class="sm">${((last-lo52)/(hi52-lo52)*100).toFixed(0)}% from low</div></div>
-  <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>`;
+  <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>
+  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Option setup (O&rarr;C)</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(1)}% O&rarr;C · view simulator &rarr;</div></div>`;
 // gauge
 let sc=0;
 sc+=last>s200[N-1]?25:-25; sc+=last>s50[N-1]?20:-20; sc+=goldenCross?15:-15;
@@ -485,8 +699,26 @@ new Chart(document.getElementById('macdChart'),{data:{labels:dates.slice(-250),d
 
 def page_options():
     body = (
-      '<h1>Options &amp; F&amp;O</h1><div class="pagesub">Theoretical Black-Scholes pricing &mdash; model values, not live market quotes.</div>'
-      '<div class="warn">The chain is priced off <b>India VIX</b>, the market\'s own 30-day implied volatility &mdash; the same input that sets real premiums &mdash; but applies it flat across all strikes, so it still ignores the volatility smile. Real bid/ask will differ.</div>'
+      '<h1>Options &amp; F&amp;O</h1><div class="pagesub">Theoretical Black-Scholes pricing &amp; intraday Open&rarr;Close option scenario simulator &mdash; model values, not live quotes.</div>'
+      '<div class="warn">The chain is priced off <b>India VIX</b>, the market\'s own 30-day implied volatility &mdash; the same input that sets real premiums &mdash; but applies it flat across all strikes, so it still ignores the volatility smile. Real bid/ask will differ. <b>Educational simulator only, not investment advice.</b></div>'
+      '<div class="panel"><h2>Today\'s Intraday Setup (Open &rarr; Close &middot; roll750)</h2>'
+      '<div class="note">Trained strictly on tradable <b>Open &rarr; Close</b> returns over the last 750 sessions (~3 years) using 9 causal pre-open features. Stays flat (~81% of days) whenever <b>|P(up) &minus; 50%| &lt; 8%</b>. Walk-forward 2012&ndash;2026: 643 trades, 46.2% win rate, avg +&#8377;439/lot, PF 1.33, t=+2.20 (selection bias caveat applies &mdash; paper-trade first).</div>'
+      '<div id="sigBanner" style="margin-bottom:12px"></div>'
+      '<div class="fno-grid" id="sigCards"></div>'
+      '<div class="note" id="sigDrivers" style="margin-top:10px;margin-bottom:0"></div></div>'
+      '<div class="panel"><h2>Option Scenario &amp; Payoff Simulator (lot size 75)</h2>'
+      '<div class="note">Pick a direction (or leave on Auto), weekly/monthly DTE, holding days, and estimated round-trip cost % (spread + brokerage + STT) to inspect breakeven, max loss, Greeks, and P&amp;L across Nifty move scenarios.</div>'
+      '<div class="inputs">'
+      '<label>Direction <select id="simDir" style="background:#0d1117;border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:6px;width:140px;font-size:13px"><option value="auto">Auto (model)</option><option value="C">ATM Call (CE)</option><option value="P">ATM Put (PE)</option></select></label>'
+      '<label>Option DTE <input type="number" id="simDte" value="5" min="1" max="90"></label>'
+      '<label>Hold days <input type="number" id="simHold" value="1" min="1" max="30"></label>'
+      '<label>Strike offset (pts) <input type="number" id="simOff" value="0" step="50" min="-500" max="500"></label>'
+      '<label>RT cost % <input type="number" id="simCost" value="1.5" step="0.5" min="0" max="10"></label></div>'
+      '<div class="fno-grid" id="simCards"></div>'
+      '<div class="chartbox small" style="height:240px;margin-top:14px"><canvas id="payoffChart"></canvas></div>'
+      '<div class="tablewrap" style="margin-top:14px"><table id="scenTable"><thead><tr>'
+      '<th>Nifty Move</th><th>Nifty Level</th><th>Value at Exit</th><th>P&amp;L / unit</th><th>P&amp;L / lot (&#8377;)</th><th>Return on Prem</th>'
+      '</tr></thead><tbody></tbody></table></div></div>'
       '<div class="panel"><h2>F&amp;O Calculator (lot size 75)</h2>'
       '<div class="inputs">'
       '<label>Days to expiry <input type="number" id="dte" value="30" min="1" max="365"></label>'
@@ -508,6 +740,105 @@ def page_options():
       '<div id="three3d"></div>'
       '<div class="legend3d"><span><i style="background:#3fb950"></i>Calls</span><span><i style="background:#f85149"></i>Puts</span><span>Brightest bar = ATM · drag to look around</span></div></div>')
     script = r'''<script>
+const SIGNAL=__SIGNAL__;
+function normPdf(x){return Math.exp(-0.5*x*x)/Math.sqrt(2*Math.PI);}
+function bsGreeks(S,K,T,r,sig,type){
+  if(T<=0||sig<=0){const p=type==='C'?Math.max(0,S-K):Math.max(0,K-S);return{price:p,delta:type==='C'?(S>K?1:0):(S<K?-1:0),thetaDay:0,gamma:0};}
+  const sqT=Math.sqrt(T),d1=(Math.log(S/K)+(r+0.5*sig*sig)*T)/(sig*sqT),d2=d1-sig*sqT;
+  const price=bs(S,K,T,r,sig,type),pdf=normPdf(d1);
+  const delta=type==='C'?normCdf(d1):normCdf(d1)-1;
+  const gamma=pdf/(S*sig*sqT);
+  const thetaYr=type==='C'?-(S*pdf*sig)/(2*sqT)-r*K*Math.exp(-r*T)*normCdf(d2):-(S*pdf*sig)/(2*sqT)+r*K*Math.exp(-r*T)*normCdf(-d2);
+  return{price,delta,gamma,thetaDay:thetaYr/365};
+}
+let payoffChart;
+function renderSignal(){
+  const p=SIGNAL.p_o2c,edge=(p-0.5)*100,thr=(SIGNAL.min_edge||0.08)*100;
+  const isCall=SIGNAL.signal==='BUY CALL',isPut=SIGNAL.signal==='BUY PUT';
+  const col=isCall?'#3fb950':isPut?'#f85149':'#d29922';
+  const bg=isCall?'#12261e':isPut?'#2d1618':'#3d2c00';
+  const label=isCall?'BUY ATM CALL (CE) — Paper Signal':isPut?'BUY ATM PUT (PE) — Paper Signal':'NO TRADE — Stay Flat';
+  const msg=SIGNAL.opt_type
+    ? `Model leans ${isCall?'bullish':'bearish'} on tomorrow's Open→Close (${(p*100).toFixed(1)}%, edge ${edge>=0?'+':''}${edge.toFixed(1)}pp vs ±${thr.toFixed(0)}pp threshold).`
+    : `Edge (${edge>=0?'+':''}${edge.toFixed(1)}pp) is inside the ±${thr.toFixed(0)}pp dead zone. Historical tests lose money trading low-conviction days after theta & spread.`;
+  document.getElementById('sigBanner').innerHTML=`<div style="background:${bg};border:1px solid ${col};color:${col};padding:12px 14px;border-radius:8px;font-size:14px"><b>${label}</b><div style="color:#e6edf3;font-size:12px;margin-top:4px">${msg}</div></div>`;
+  const f=SIGNAL.features||{};
+  document.getElementById('sigCards').innerHTML=`
+    <div class="card"><div class="lbl">P(up O→C)</div><div class="val ${p>0.5?'up':'down'}">${(p*100).toFixed(1)}%</div><div class="sm">edge ${edge>=0?'+':''}${edge.toFixed(1)}pp (bar ±${thr.toFixed(0)}pp)</div></div>
+    <div class="card"><div class="lbl">US S&amp;P cue</div><div class="val ${(f.us_ret||0)>=0?'up':'down'}">${f.has_us?((f.us_ret*100>=0?'+':'')+(f.us_ret*100).toFixed(2)+'%'):'N/A'}</div><div class="sm">overnight ^GSPC</div></div>
+    <div class="card"><div class="lbl">Prev gap</div><div class="val ${(f.gap_prev||0)>=0?'up':'down'}">${((f.gap_prev||0)*100>=0?'+':'')+((f.gap_prev||0)*100).toFixed(2)}%</div><div class="sm">last session open/prev close</div></div>
+    <div class="card"><div class="lbl">Training window</div><div class="val">${SIGNAL.train_n||0}</div><div class="sm">last ${SIGNAL.window||750}d (rolling)</div></div>`;
+  const w=SIGNAL.weights||{};
+  const top=Object.keys(w).sort((a,b)=>Math.abs(w[b])-Math.abs(w[a])).slice(0,5).map(k=>`${k}: ${w[k]>=0?'+':''}${w[k].toFixed(3)}`).join(' · ');
+  document.getElementById('sigDrivers').textContent=top?`Current model weights (standardized): ${top}`:'';
+}
+function renderSim(){
+  const mode=document.getElementById('simDir').value;
+  const opt=mode==='auto'?(SIGNAL.opt_type||(SIGNAL.p_o2c>=0.5?'C':'P')):mode;
+  const dte=Math.max(1,+document.getElementById('simDte').value||5);
+  const hold=Math.max(1,Math.min(dte,+document.getElementById('simHold').value||1));
+  const off=+document.getElementById('simOff').value||0;
+  const rtCost=Math.max(0,+document.getElementById('simCost').value||1.5)/100;
+  const r=(+document.getElementById('rfr').value||6.5)/100;
+  const sig=VOL.iv,lot=75,S=last;
+  const atm=Math.round(S/50)*50;
+  const K=atm+(opt==='C'?off:-off);
+  const T=dte/365,Tout=Math.max(0,(dte-hold)/365);
+  const g=bsGreeks(S,K,T,r,sig,opt);
+  const costUnit=g.price*rtCost,totalCost=costUnit*lot;
+  const maxLoss=(g.price+costUnit)*lot;
+  const be=opt==='C'?(K+g.price+costUnit):(K-g.price-costUnit);
+  const bePct=(be-S)/S*100;
+  // Expected P&L under symmetric log-normal move scaled to holding days (conservative baseline)
+  const sdH=VOL.sig1d*Math.sqrt(hold);
+  let evUnit=0,wSum=0;
+  for(let z=-3.5;z<=3.51;z+=0.1){
+    const w=normPdf(z),St=S*Math.exp(z*sdH);
+    const val=bs(St,K,Tout,r,sig,opt);
+    evUnit+=w*(val-g.price-costUnit);wSum+=w;
+  }
+  const evRs=(evUnit/wSum)*lot;
+  const optName=`${K} ${opt==='C'?'CE':'PE'}`;
+  document.getElementById('simCards').innerHTML=`
+    <div class="card"><div class="lbl">Contract</div><div class="val ${opt==='C'?'up':'down'}">${optName}</div><div class="sm">${dte} DTE → exit T+${hold}</div></div>
+    <div class="card"><div class="lbl">Est. Entry Prem</div><div class="val">₹${g.price.toFixed(1)}</div><div class="sm">cost/lot ≈ ₹${totalCost.toFixed(0)} (${(rtCost*100).toFixed(1)}%)</div></div>
+    <div class="card"><div class="lbl">Breakeven (expiry)</div><div class="val">${be.toFixed(0)}</div><div class="sm">${bePct>=0?'+':''}${bePct.toFixed(2)}% from spot</div></div>
+    <div class="card"><div class="lbl">Max Loss / lot</div><div class="val down">₹${Math.round(maxLoss).toLocaleString('en-IN')}</div><div class="sm">premium + est. cost</div></div>
+    <div class="card"><div class="lbl">Delta / Theta</div><div class="val">${g.delta.toFixed(2)} / ₹${(g.thetaDay*lot).toFixed(0)}</div><div class="sm">theta decay per day / lot</div></div>
+    <div class="card"><div class="lbl">Neutral EV / lot</div><div class="val ${evRs>=0?'up':'down'}">${evRs>=0?'+':''}₹${Math.round(evRs).toLocaleString('en-IN')}</div><div class="sm">zero-drift VIX vs GK</div></div>`;
+  const moves=[-0.02,-0.015,-0.01,-0.005,0,0.005,0.01,0.015,0.02];
+  let rows='';
+  moves.forEach(mv=>{
+    const St=S*(1+mv),exitVal=bs(St,K,Tout,r,sig,opt);
+    const pnlU=exitVal-g.price-costUnit,pnlR=pnlU*lot,roi=pnlU/g.price*100;
+    const cls=pnlR>=0?'up':'down';
+    rows+=`<tr><td>${mv>=0?'+':''}${(mv*100).toFixed(1)}%</td><td>${St.toFixed(0)}</td><td>₹${exitVal.toFixed(1)}</td><td class="${cls}">${pnlU>=0?'+':''}${pnlU.toFixed(1)}</td><td class="${cls}"><b>${pnlR>=0?'+':''}₹${Math.round(pnlR).toLocaleString('en-IN')}</b></td><td class="${cls}">${roi>=0?'+':''}${roi.toFixed(0)}%</td></tr>`;
+  });
+  document.querySelector('#scenTable tbody').innerHTML=rows;
+  // Payoff chart
+  const xs=[],t1=[],exp=[];
+  for(let pct=-3;pct<=3.01;pct+=0.25){
+    const St=S*(1+pct/100);
+    xs.push(St.toFixed(0));
+    t1.push(Math.round((bs(St,K,Tout,r,sig,opt)-g.price-costUnit)*lot));
+    const intr=opt==='C'?Math.max(0,St-K):Math.max(0,K-St);
+    exp.push(Math.round((intr-g.price-costUnit)*lot));
+  }
+  if(payoffChart)payoffChart.destroy();
+  if(window.Chart){
+    Chart.defaults.color='#8b949e';Chart.defaults.borderColor='#30363d';
+    payoffChart=new Chart(document.getElementById('payoffChart'),{type:'line',data:{labels:xs,datasets:[
+      {label:`P&L at T+${hold} (₹/lot)`,data:t1,borderColor:'#58a6ff',borderWidth:2,pointRadius:0,tension:.15},
+      {label:'P&L at Expiry (₹/lot)',data:exp,borderColor:'#d29922',borderWidth:1.5,borderDash:[5,4],pointRadius:0},
+      {label:'Breakeven (₹0)',data:xs.map(()=>0),borderColor:'rgba(139,148,158,.45)',borderWidth:1,pointRadius:0}]},
+      options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      plugins:{legend:{labels:{boxWidth:12,font:{size:10}}}},
+      scales:{x:{ticks:{maxTicksLimit:10,font:{size:9}}},y:{ticks:{font:{size:9}}}}}});
+  }
+}
+renderSignal();
+renderSim();
+['simDir','simDte','simHold','simOff','simCost'].forEach(id=>document.getElementById(id).oninput=renderSim);
 function renderFno(){
   const dte=Math.max(1,+document.getElementById('dte').value||30);
   const r=(+document.getElementById('rfr').value||6.5)/100,T=dte/365;
@@ -521,6 +852,7 @@ function renderFno(){
     <div class="card"><div class="lbl">Contract value</div><div class="val">₹${(last*lot/100000).toFixed(1)}L</div><div class="sm">spot × ${lot}</div></div>
     <div class="card"><div class="lbl">Pricing vol (IV)</div><div class="val">${(VOL.iv*100).toFixed(1)}%</div><div class="sm">${VOL.ivSrc}${VOL.vix?'':' — VIX unavailable'}</div></div>`;
   renderChain();
+  renderSim();
 }
 function renderChain(){
   const dte=Math.max(1,+document.getElementById('dte').value||30);
@@ -545,21 +877,28 @@ function animate3D(){requestAnimationFrame(animate3D);if(_spin&&!_drag)_rot+=0.0
 function update3D(){if(!_scene)return;if(_bars){_group.remove(_bars);_bars.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose();}});}_bars=new THREE.Group();let arr=window._chain||[];const maxN=13;if(arr.length>maxN){const s=Math.floor((arr.length-maxN)/2);arr=arr.slice(s,s+maxN);}if(!arr.length)return;const maxP=Math.max(1,...arr.map(d=>Math.max(d.call,d.put)));const span=arr.length,gap=2.9,leftX=(-(span-1)/2)*gap;arr.forEach((d,i)=>{const x=(i-(span-1)/2)*gap,isAtm=d.K===d.atm;[['call',-2.9,0x3fb950,'#7ee787'],['put',2.9,0xf85149,'#ffa198']].forEach(([k,z,col,tcol])=>{const hgt=Math.max(0.08,d[k]/maxP*13);const geo=new THREE.BoxGeometry(1.7,hgt,1.7);const mat=new THREE.MeshPhongMaterial({color:col,shininess:70,transparent:true,opacity:isAtm?1:0.82,emissive:col,emissiveIntensity:isAtm?0.35:0.08});const mesh=new THREE.Mesh(geo,mat);mesh.position.set(x,hgt/2,z);_bars.add(mesh);const pl=makeLabel('₹'+Math.round(d[k]),tcol,2.6);pl.position.set(x,hgt+1.1,z);_bars.add(pl);});const sl=makeLabel(String(d.K),isAtm?'#ffffff':'#c9d1d9',isAtm?3.6:3.0);sl.position.set(x,0.7,0);_bars.add(sl);if(isAtm){const at=makeLabel('▲ ATM','#d29922',2.6);at.position.set(x,2.2,0);_bars.add(at);}});const cl=makeLabel('CALLS','#3fb950',4);cl.position.set(leftX-gap*1.5,1.4,-2.9);_bars.add(cl);const pu=makeLabel('PUTS','#f85149',4);pu.position.set(leftX-gap*1.5,1.4,2.9);_bars.add(pu);const ti=makeLabel('NIFTY 50 OPTIONS · premium (₹) by strike','#e6edf3',17);ti.position.set(0,15.5,0);_bars.add(ti);_group.add(_bars);}
 if(window.THREE){init3D();}else{window.addEventListener('load',init3D);}
 </script>'''
-    return build_page('options.html', body, script, three=True)
+    return build_page('options.html', body, script, chart=True, three=True)
 
 def page_predictions():
     body = (
       '<h1>Predictions</h1><div class="pagesub">A next-session prediction is logged each day, then scored against the real close.</div>'
       '<div class="panel"><h2>Accuracy</h2>'
-      '<div class="note">The honest test of the model. The bar is <b>not 50%</b> &mdash; Nifty closes up on 53.6% of days, so always guessing "up" scores 53.6% knowing nothing. Incorporating overnight US (S&amp;P 500) cues in pre-market alongside domestic price regimes, the model backtested at <b>59.8%</b> over 3,388 sessions since 2012 (Brier skill +4.6%). It publishes a <b>probability</b> rather than a verdict (ranging 37&ndash;66%), scored by <b>Brier score</b> (lower is better), which punishes false confidence in a way a hit-rate cannot.</div>'
+      '<div class="note">The honest test of the model. The bar is <b>not 50%</b> &mdash; Nifty closes up on 53.5% of days, so always guessing "up" scores 53.5% knowing nothing. Incorporating overnight US (S&amp;P 500) cues in pre-market alongside domestic price regimes, the close-to-close model backtested at <b>59.7%</b> over 3,463 sessions since 2012 (Brier skill +4.5%, range 37&ndash;65%). Because most of that edge occurs in the opening gap, intraday option setups below use a separate rolling 750-day <b>Open &rarr; Close</b> model that stays flat on low-conviction days.</div>'
       '<div class="score" id="scoreCards"></div></div>'
       '<div class="panel"><h2>Directional Accuracy Over Time</h2>'
       '<div class="note">Cumulative % of predictions that got the up/down direction right, as data accrues. The dashed line is the 50% coin-flip baseline.</div>'
       '<div class="chartbox small"><canvas id="accChart"></canvas></div>'
       '<div id="accEmpty" class="note"></div></div>'
       '<div class="panel"><h2>Prediction Log</h2><div class="tablewrap"><table id="scoreTable">'
-      '<thead><tr><th>Predicted on</th><th>For date</th><th>Ref close</th><th>Predicted</th><th>P(up)</th><th>Actual</th><th>Abs err</th><th>Brier</th><th>Direction</th></tr></thead><tbody></tbody></table></div></div>')
+      '<thead><tr><th>Predicted on</th><th>For date</th><th>Ref close</th><th>Predicted</th><th>P(up)</th><th>Actual</th><th>Abs err</th><th>Brier</th><th>Direction</th></tr></thead><tbody></tbody></table></div></div>'
+      '<div class="panel"><h2>Intraday Option Paper Trades (Open &rarr; Close &middot; roll750)</h2>'
+      '<div class="note">Theoretical 1-day ATM weekly option (5 DTE &rarr; 4 DTE, lot 75, 1.5% RT cost) logged only when <b>|P(up O&rarr;C) &minus; 50%| &ge; 8%</b>. Scored automatically against the real open and close.</div>'
+      '<div class="score" id="ptCards"></div>'
+      '<div class="tablewrap"><table id="ptTable"><thead><tr>'
+      '<th>For date</th><th>Signal</th><th>P(up O&rarr;C)</th><th>Strike</th><th>Open</th><th>Close</th><th>Prem in/out</th><th>P&amp;L (&#8377;/lot)</th><th>Result</th>'
+      '</tr></thead><tbody></tbody></table></div></div>')
     script = r'''<script>
+const PAPER_TRADES=__PAPER__;
 const scored=PREDICTIONS.filter(p=>p.actual!=null);
 const hits=scored.filter(p=>p.dir_hit).length;
 const briers=scored.filter(p=>p.brier!=null);
@@ -567,14 +906,14 @@ const brierAvg=briers.length?briers.reduce((a,p)=>a+p.brier,0)/briers.length:nul
 // Reference forecaster: always quote the long-run up-rate. Beating it is the
 // only thing that makes a probability worth publishing. (Not `bs` - that name
 // is Black-Scholes in the shared script.)
-const BASE=0.536,brierRef=briers.length?briers.reduce((a,p)=>a+((p.actual>p.ref_close)-BASE)**2,0)/briers.length:null;
+const BASE=0.535,brierRef=briers.length?briers.reduce((a,p)=>a+((p.actual>p.ref_close)-BASE)**2,0)/briers.length:null;
 const mae=scored.length?scored.reduce((a,p)=>a+Math.abs(p.pred_next-p.actual),0)/scored.length:0;
 const mape=scored.length?scored.reduce((a,p)=>a+Math.abs(p.pred_next-p.actual)/p.actual*100,0)/scored.length:0;
 const pending=PREDICTIONS.find(p=>p.actual==null);
 const hr=scored.length?hits/scored.length*100:0;
 document.getElementById('scoreCards').innerHTML=`
   <div class="card"><div class="lbl">Predictions scored</div><div class="val">${scored.length}</div><div class="sm">since tracking began</div></div>
-  <div class="card"><div class="lbl">Directional accuracy</div><div class="val ${scored.length?(hr>=50?'up':'down'):''}">${scored.length?hr.toFixed(0)+'%':'—'}</div><div class="sm">53.6% = always-up bar</div></div>
+  <div class="card"><div class="lbl">Directional accuracy</div><div class="val ${scored.length?(hr>=50?'up':'down'):''}">${scored.length?hr.toFixed(0)+'%':'—'}</div><div class="sm">53.5% = always-up bar</div></div>
   <div class="card"><div class="lbl">Mean abs error</div><div class="val">${scored.length?mae.toFixed(0):'—'}</div><div class="sm">${scored.length?mape.toFixed(2)+'% of price':'awaiting data'}</div></div>
   <div class="card"><div class="lbl">Brier score</div><div class="val ${brierAvg==null?'':(brierAvg<brierRef?'up':'down')}">${brierAvg==null?'—':brierAvg.toFixed(4)}</div><div class="sm">${brierAvg==null?'awaiting data':(brierRef.toFixed(4)+' = base rate, lower wins')}</div></div>
   <div class="card"><div class="lbl">Next prediction</div><div class="val">${pending?fmt(pending.pred_next):'—'}</div><div class="sm">${pending?'for '+pending.for_date:'none'}</div></div>
@@ -594,6 +933,26 @@ const rows=PREDICTIONS.slice().reverse().slice(0,60).map(p=>{
   return `<tr><td>${p.made_on}</td><td>${p.for_date}</td><td>${fmt(p.ref_close)}</td><td>${fmt(p.pred_next)}</td><td>${pu}</td><td>${act}</td><td>${err}</td><td>${br}</td><td>${dir}</td></tr>`;
 }).join('');
 document.querySelector('#scoreTable tbody').innerHTML=rows||'<tr><td colspan="9" style="color:#8b949e">No predictions logged yet.</td></tr>';
+const ptActive=PAPER_TRADES.filter(t=>t.opt_type&&t.actual_close!=null);
+const ptWins=ptActive.filter(t=>(t.pnl_rs||0)>0).length;
+const ptTot=ptActive.reduce((a,t)=>a+(t.pnl_rs||0),0);
+const ptGW=ptActive.filter(t=>(t.pnl_rs||0)>0).reduce((a,t)=>a+t.pnl_rs,0);
+const ptGL=-ptActive.filter(t=>(t.pnl_rs||0)<0).reduce((a,t)=>a+t.pnl_rs,0);
+const ptPF=ptGL>0?(ptGW/ptGL).toFixed(2):(ptGW>0?'∞':'—');
+const ptPend=PAPER_TRADES.find(t=>t.actual_close==null);
+document.getElementById('ptCards').innerHTML=`
+  <div class="card"><div class="lbl">Scored trades</div><div class="val">${ptActive.length}</div><div class="sm">active signals only</div></div>
+  <div class="card"><div class="lbl">Option win rate</div><div class="val">${ptActive.length?(ptWins/ptActive.length*100).toFixed(0)+'%':'—'}</div><div class="sm">after 1.5% RT cost</div></div>
+  <div class="card"><div class="lbl">Paper P&amp;L</div><div class="val ${ptTot>=0?'up':'down'}">${ptActive.length?(ptTot>=0?'+':'')+'₹'+Math.round(ptTot).toLocaleString('en-IN'):'—'}</div><div class="sm">PF ${ptPF}</div></div>
+  <div class="card"><div class="lbl">Next setup</div><div class="val ${ptPend&&ptPend.signal==='BUY CALL'?'up':ptPend&&ptPend.signal==='BUY PUT'?'down':'neu'}">${ptPend?ptPend.signal:'—'}</div><div class="sm">${ptPend?'for '+ptPend.for_date:''}</div></div>`;
+const ptRows=PAPER_TRADES.slice().reverse().slice(0,40).map(t=>{
+  const sc=t.signal==='BUY CALL'?'up':t.signal==='BUY PUT'?'down':'neu';
+  const res=t.actual_close==null?'<span class="neu">pending</span>':(!t.opt_type?'<span style="color:#8b949e">flat</span>':(t.pnl_rs>0?'<span class="up">✓ win</span>':'<span class="down">✗ loss</span>'));
+  const prem=(t.entry_prem!=null&&t.exit_prem!=null)?`₹${t.entry_prem.toFixed(1)}→₹${t.exit_prem.toFixed(1)}`:(t.est_prem!=null?`~₹${t.est_prem.toFixed(1)}`:'—');
+  const pnl=(t.actual_close!=null&&t.opt_type)?`<span class="${t.pnl_rs>=0?'up':'down'}">${t.pnl_rs>=0?'+':''}₹${Math.round(t.pnl_rs).toLocaleString('en-IN')}</span>`:'—';
+  return `<tr><td>${t.for_date}</td><td class="${sc}"><b>${t.signal}</b></td><td>${(t.p_o2c*100).toFixed(1)}%</td><td>${t.strike||'—'}</td><td>${t.actual_open!=null?fmt(t.actual_open):'—'}</td><td>${t.actual_close!=null?fmt(t.actual_close):'—'}</td><td>${prem}</td><td>${pnl}</td><td>${res}</td></tr>`;
+}).join('');
+document.querySelector('#ptTable tbody').innerHTML=ptRows||'<tr><td colspan="9" style="color:#8b949e">No paper trades logged yet.</td></tr>';
 </script>'''
     return build_page('predictions.html', body, script, chart=True)
 
@@ -614,6 +973,8 @@ def write_site(st):
         'iv':      round(vix / 100, 4) if vix else round(sig1d * math.sqrt(252), 4),
         'ivSrc':   'India VIX' if vix else 'EWMA historical',
     })
+    sig_o2c = json.dumps(predict_o2c_signal(hist))
+    paper_trades = json.dumps(st.get('paper_trades', []))
     pages = {
         'index.html':       page_overview(),
         'charts.html':      page_charts(),
@@ -621,7 +982,11 @@ def write_site(st):
         'predictions.html': page_predictions(),
     }
     for fname, html in pages.items():
-        html = html.replace('__RAW__', raw).replace('__PREDS__', preds).replace('__VOL__', vol)
+        html = (html.replace('__RAW__', raw)
+                    .replace('__PREDS__', preds)
+                    .replace('__VOL__', vol)
+                    .replace('__SIGNAL__', sig_o2c)
+                    .replace('__PAPER__', paper_trades))
         with open(os.path.join(DIR, fname), 'w', encoding='utf-8') as f:
             f.write(html)
 
