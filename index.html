@@ -114,7 +114,7 @@ document.getElementById('cards').innerHTML=`
   <div class="card"><div class="lbl">Trend</div><div class="val ${trendCls}">${trendSig}</div><div class="sm">vs SMA 50 / 200</div></div>
   <div class="card"><div class="lbl">52-week range</div><div class="val">${fmt(lo52)}–${fmt(hi52)}</div><div class="sm">${((last-lo52)/(hi52-lo52)*100).toFixed(0)}% from low</div></div>
   <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>
-  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Option setup (O&rarr;C)</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(1)}% O&rarr;C · view simulator &rarr;</div></div>`;
+  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Today's Option Plan</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal==='BUY CALL'?'BUY CALL':SIGNAL.signal==='BUY PUT'?'BUY PUT':'WAIT'}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(0)}% chance up today &rarr;</div></div>`;
 // gauge
 let sc=0;
 sc+=last>s200[N-1]?25:-25; sc+=last>s50[N-1]?20:-20; sc+=goldenCross?15:-15;

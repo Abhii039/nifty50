@@ -614,7 +614,7 @@ document.getElementById('cards').innerHTML=`
   <div class="card"><div class="lbl">Trend</div><div class="val ${trendCls}">${trendSig}</div><div class="sm">vs SMA 50 / 200</div></div>
   <div class="card"><div class="lbl">52-week range</div><div class="val">${fmt(lo52)}–${fmt(hi52)}</div><div class="sm">${((last-lo52)/(hi52-lo52)*100).toFixed(0)}% from low</div></div>
   <div class="card"><div class="lbl">Next-day prediction</div><div class="val">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);return p?fmt(p.pred_next):'—';})()}</div><div class="sm">${(()=>{const p=PREDICTIONS.find(x=>x.actual==null);if(!p)return '';return (p.p_up!=null?(p.p_up*100).toFixed(1)+'% chance up · ':'')+'for '+p.for_date;})()}</div></div>
-  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Option setup (O&rarr;C)</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(1)}% O&rarr;C · view simulator &rarr;</div></div>`;
+  <div class="card" style="cursor:pointer" onclick="location.href='options.html'"><div class="lbl">Today's Option Plan</div><div class="val ${SIGNAL.signal==='BUY CALL'?'up':SIGNAL.signal==='BUY PUT'?'down':'neu'}">${SIGNAL.signal==='BUY CALL'?'BUY CALL':SIGNAL.signal==='BUY PUT'?'BUY PUT':'WAIT'}</div><div class="sm">${(SIGNAL.p_o2c*100).toFixed(0)}% chance up today &rarr;</div></div>`;
 // gauge
 let sc=0;
 sc+=last>s200[N-1]?25:-25; sc+=last>s50[N-1]?20:-20; sc+=goldenCross?15:-15;
@@ -701,23 +701,29 @@ def page_options():
     body = (
       '<h1>Options &amp; F&amp;O</h1><div class="pagesub">Theoretical Black-Scholes pricing &amp; intraday Open&rarr;Close option scenario simulator &mdash; model values, not live quotes.</div>'
       '<div class="warn">The chain is priced off <b>India VIX</b>, the market\'s own 30-day implied volatility &mdash; the same input that sets real premiums &mdash; but applies it flat across all strikes, so it still ignores the volatility smile. Real bid/ask will differ. <b>Educational simulator only, not investment advice.</b></div>'
-      '<div class="panel"><h2>Today\'s Intraday Setup (Open &rarr; Close &middot; roll750)</h2>'
-      '<div class="note">Trained strictly on tradable <b>Open &rarr; Close</b> returns over the last 750 sessions (~3 years) using 9 causal pre-open features. Stays flat (~81% of days) whenever <b>|P(up) &minus; 50%| &lt; 8%</b>. Walk-forward 2012&ndash;2026: 643 trades, 46.2% win rate, avg +&#8377;439/lot, PF 1.33, t=+2.20 (selection bias caveat applies &mdash; paper-trade first).</div>'
+      '<div class="panel"><h2>Should I Buy an Option Today?</h2>'
+      '<div class="note">Simple guide based on the last 3 years of market moves between <b>9:15 AM open and 3:30 PM close</b>. Most days are too noisy to trade &mdash; this tool tells you when to sit out so you don\'t waste money on fees and time decay.</div>'
       '<div id="sigBanner" style="margin-bottom:12px"></div>'
       '<div class="fno-grid" id="sigCards"></div>'
-      '<div class="note" id="sigDrivers" style="margin-top:10px;margin-bottom:0"></div></div>'
-      '<div class="panel"><h2>Option Scenario &amp; Payoff Simulator (lot size 75)</h2>'
-      '<div class="note">Pick a direction (or leave on Auto), weekly/monthly DTE, holding days, and estimated round-trip cost % (spread + brokerage + STT) to inspect breakeven, max loss, Greeks, and P&amp;L across Nifty move scenarios.</div>'
+      '<div style="background:#0d1117;border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin-top:12px;font-size:12px;line-height:1.7;color:#c9d1d9">'
+      '<b>Quick Rule &mdash; When to Buy vs. Wait:</b><br>'
+      '<span class="up"><b>&#9679; BUY CALL (CE):</b></span> Chance Nifty goes up is <b>58% or higher</b> (expecting market to rise today).<br>'
+      '<span class="down"><b>&#9679; BUY PUT (PE):</b></span> Chance Nifty goes up is <b>42% or lower</b> (expecting market to fall today).<br>'
+      '<span class="neu"><b>&#9679; WAIT (Do Not Trade):</b></span> Chance is <b>between 42% and 58%</b> (about 8 out of 10 days). Too close to a coin flip &mdash; stay out.'
+      '</div>'
+      '<div class="note" id="sigDrivers" style="margin-top:8px;margin-bottom:0"></div></div>'
+      '<div class="panel"><h2>Profit &amp; Loss Calculator (1 Lot = 75)</h2>'
+      '<div class="note">Pick a Call or Put below to see how much you pay, the most you can lose, and your estimated profit or loss if Nifty moves up or down.</div>'
       '<div class="inputs">'
-      '<label>Direction <select id="simDir" style="background:#0d1117;border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:6px;width:140px;font-size:13px"><option value="auto">Auto (model)</option><option value="C">ATM Call (CE)</option><option value="P">ATM Put (PE)</option></select></label>'
-      '<label>Option DTE <input type="number" id="simDte" value="5" min="1" max="90"></label>'
-      '<label>Hold days <input type="number" id="simHold" value="1" min="1" max="30"></label>'
-      '<label>Strike offset (pts) <input type="number" id="simOff" value="0" step="50" min="-500" max="500"></label>'
-      '<label>RT cost % <input type="number" id="simCost" value="1.5" step="0.5" min="0" max="10"></label></div>'
+      '<label>What to test <select id="simDir" style="background:#0d1117;border:1px solid var(--border);color:var(--text);padding:8px 10px;border-radius:6px;width:190px;font-size:13px"><option value="auto">Today\'s Signal (Auto)</option><option value="C">Buy Call (bet UP)</option><option value="P">Buy Put (bet DOWN)</option></select></label>'
+      '<label>Days until expiry <input type="number" id="simDte" value="5" min="1" max="90"></label>'
+      '<label>Days you hold <input type="number" id="simHold" value="1" min="1" max="30"></label>'
+      '<label>Strike vs price (pts) <input type="number" id="simOff" value="0" step="50" min="-500" max="500"></label>'
+      '<label>Fees &amp; spread % <input type="number" id="simCost" value="1.5" step="0.5" min="0" max="10"></label></div>'
       '<div class="fno-grid" id="simCards"></div>'
       '<div class="chartbox small" style="height:240px;margin-top:14px"><canvas id="payoffChart"></canvas></div>'
       '<div class="tablewrap" style="margin-top:14px"><table id="scenTable"><thead><tr>'
-      '<th>Nifty Move</th><th>Nifty Level</th><th>Value at Exit</th><th>P&amp;L / unit</th><th>P&amp;L / lot (&#8377;)</th><th>Return on Prem</th>'
+      '<th>If Nifty Moves</th><th>Nifty Price</th><th>Option Worth</th><th>Profit / Unit</th><th>Profit / Loss (1 Lot)</th><th>Gain / Loss %</th>'
       '</tr></thead><tbody></tbody></table></div></div>'
       '<div class="panel"><h2>F&amp;O Calculator (lot size 75)</h2>'
       '<div class="inputs">'
@@ -753,24 +759,25 @@ function bsGreeks(S,K,T,r,sig,type){
 }
 let payoffChart;
 function renderSignal(){
-  const p=SIGNAL.p_o2c,edge=(p-0.5)*100,thr=(SIGNAL.min_edge||0.08)*100;
+  const p=SIGNAL.p_o2c,pct=(p*100).toFixed(1);
   const isCall=SIGNAL.signal==='BUY CALL',isPut=SIGNAL.signal==='BUY PUT';
   const col=isCall?'#3fb950':isPut?'#f85149':'#d29922';
   const bg=isCall?'#12261e':isPut?'#2d1618':'#3d2c00';
-  const label=isCall?'BUY ATM CALL (CE) — Paper Signal':isPut?'BUY ATM PUT (PE) — Paper Signal':'NO TRADE — Stay Flat';
-  const msg=SIGNAL.opt_type
-    ? `Model leans ${isCall?'bullish':'bearish'} on tomorrow's Open→Close (${(p*100).toFixed(1)}%, edge ${edge>=0?'+':''}${edge.toFixed(1)}pp vs ±${thr.toFixed(0)}pp threshold).`
-    : `Edge (${edge>=0?'+':''}${edge.toFixed(1)}pp) is inside the ±${thr.toFixed(0)}pp dead zone. Historical tests lose money trading low-conviction days after theta & spread.`;
-  document.getElementById('sigBanner').innerHTML=`<div style="background:${bg};border:1px solid ${col};color:${col};padding:12px 14px;border-radius:8px;font-size:14px"><b>${label}</b><div style="color:#e6edf3;font-size:12px;margin-top:4px">${msg}</div></div>`;
+  const label=isCall?'BUY A CALL OPTION (CE) — Expect Market UP':isPut?'BUY A PUT OPTION (PE) — Expect Market DOWN':'WAIT — Do Not Buy Options Today';
+  const msg=isCall
+    ? `Good lean: the data gives a ${pct}% chance Nifty rises between open and close today (above the 58% rule). Remember this is still a practice signal — check the Profit & Loss Calculator below before deciding.`
+    : isPut
+    ? `Good lean: the data gives only a ${pct}% chance Nifty rises today (below the 42% rule, meaning a ${(100-p*100).toFixed(1)}% chance it falls). Check the Profit & Loss Calculator below before deciding.`
+    : `Today's chance of going up is ${pct}% — too close to a coin flip (needs 58%+ for a Call or 42%- for a Put). Buying options on mixed days usually loses money to time decay and fees, so sitting out is the smarter move.`;
+  document.getElementById('sigBanner').innerHTML=`<div style="background:${bg};border:1px solid ${col};color:${col};padding:14px 16px;border-radius:8px;font-size:15px"><b>${label}</b><div style="color:#e6edf3;font-size:13px;margin-top:5px;line-height:1.5">${msg}</div></div>`;
   const f=SIGNAL.features||{};
+  const usTxt=f.has_us?((f.us_ret*100>=0?'+':'')+(f.us_ret*100).toFixed(2)+'%'):'Not available';
   document.getElementById('sigCards').innerHTML=`
-    <div class="card"><div class="lbl">P(up O→C)</div><div class="val ${p>0.5?'up':'down'}">${(p*100).toFixed(1)}%</div><div class="sm">edge ${edge>=0?'+':''}${edge.toFixed(1)}pp (bar ±${thr.toFixed(0)}pp)</div></div>
-    <div class="card"><div class="lbl">US S&amp;P cue</div><div class="val ${(f.us_ret||0)>=0?'up':'down'}">${f.has_us?((f.us_ret*100>=0?'+':'')+(f.us_ret*100).toFixed(2)+'%'):'N/A'}</div><div class="sm">overnight ^GSPC</div></div>
-    <div class="card"><div class="lbl">Prev gap</div><div class="val ${(f.gap_prev||0)>=0?'up':'down'}">${((f.gap_prev||0)*100>=0?'+':'')+((f.gap_prev||0)*100).toFixed(2)}%</div><div class="sm">last session open/prev close</div></div>
-    <div class="card"><div class="lbl">Training window</div><div class="val">${SIGNAL.train_n||0}</div><div class="sm">last ${SIGNAL.window||750}d (rolling)</div></div>`;
-  const w=SIGNAL.weights||{};
-  const top=Object.keys(w).sort((a,b)=>Math.abs(w[b])-Math.abs(w[a])).slice(0,5).map(k=>`${k}: ${w[k]>=0?'+':''}${w[k].toFixed(3)}`).join(' · ');
-  document.getElementById('sigDrivers').textContent=top?`Current model weights (standardized): ${top}`:'';
+    <div class="card"><div class="lbl">Chance Nifty Goes Up</div><div class="val ${p>=0.58?'up':p<=0.42?'down':'neu'}">${pct}%</div><div class="sm">${p>=0.58?'Strong UP lean':p<=0.42?'Strong DOWN lean':'Mixed (42%–58% = wait)'}</div></div>
+    <div class="card"><div class="lbl">US Market Last Night</div><div class="val ${(f.us_ret||0)>=0?'up':'down'}">${usTxt}</div><div class="sm">S&amp;P 500 move</div></div>
+    <div class="card"><div class="lbl">Yesterday's Open Jump</div><div class="val ${(f.gap_prev||0)>=0?'up':'down'}">${((f.gap_prev||0)*100>=0?'+':'')+((f.gap_prev||0)*100).toFixed(2)}%</div><div class="sm">gap at 9:15 AM yesterday</div></div>
+    <div class="card"><div class="lbl">Past Days Studied</div><div class="val">${SIGNAL.train_n||0}</div><div class="sm">last ~3 years of trading</div></div>`;
+  document.getElementById('sigDrivers').textContent='Past test (2012–2026, paper only): stayed out on ~81% of days and only acted on strong signals — 46% winning trades, avg +₹438 per lot after fees. Past results do not guarantee future profits.';
 }
 function renderSim(){
   const mode=document.getElementById('simDir').value;
@@ -798,14 +805,14 @@ function renderSim(){
     evUnit+=w*(val-g.price-costUnit);wSum+=w;
   }
   const evRs=(evUnit/wSum)*lot;
-  const optName=`${K} ${opt==='C'?'CE':'PE'}`;
+  const optName=`${K} ${opt==='C'?'CALL':'PUT'}`;
   document.getElementById('simCards').innerHTML=`
-    <div class="card"><div class="lbl">Contract</div><div class="val ${opt==='C'?'up':'down'}">${optName}</div><div class="sm">${dte} DTE → exit T+${hold}</div></div>
-    <div class="card"><div class="lbl">Est. Entry Prem</div><div class="val">₹${g.price.toFixed(1)}</div><div class="sm">cost/lot ≈ ₹${totalCost.toFixed(0)} (${(rtCost*100).toFixed(1)}%)</div></div>
-    <div class="card"><div class="lbl">Breakeven (expiry)</div><div class="val">${be.toFixed(0)}</div><div class="sm">${bePct>=0?'+':''}${bePct.toFixed(2)}% from spot</div></div>
-    <div class="card"><div class="lbl">Max Loss / lot</div><div class="val down">₹${Math.round(maxLoss).toLocaleString('en-IN')}</div><div class="sm">premium + est. cost</div></div>
-    <div class="card"><div class="lbl">Delta / Theta</div><div class="val">${g.delta.toFixed(2)} / ₹${(g.thetaDay*lot).toFixed(0)}</div><div class="sm">theta decay per day / lot</div></div>
-    <div class="card"><div class="lbl">Neutral EV / lot</div><div class="val ${evRs>=0?'up':'down'}">${evRs>=0?'+':''}₹${Math.round(evRs).toLocaleString('en-IN')}</div><div class="sm">zero-drift VIX vs GK</div></div>`;
+    <div class="card"><div class="lbl">Option to Check</div><div class="val ${opt==='C'?'up':'down'}">${optName}</div><div class="sm">${dte}d expiry · hold ${hold}d</div></div>
+    <div class="card"><div class="lbl">Est. Price to Buy</div><div class="val">₹${g.price.toFixed(1)}</div><div class="sm">≈ ₹${Math.round(g.price*lot).toLocaleString('en-IN')} / lot (+₹${totalCost.toFixed(0)} fees)</div></div>
+    <div class="card"><div class="lbl">Break-Even Price</div><div class="val">${be.toFixed(0)}</div><div class="sm">needs ${bePct>=0?'+':''}${bePct.toFixed(2)}% move by expiry</div></div>
+    <div class="card"><div class="lbl">Most You Can Lose</div><div class="val down">₹${Math.round(maxLoss).toLocaleString('en-IN')}</div><div class="sm">if option ends at ₹0</div></div>
+    <div class="card"><div class="lbl">Time Decay / Day</div><div class="val down">₹${Math.round(Math.abs(g.thetaDay*lot)).toLocaleString('en-IN')}</div><div class="sm">lost each day Nifty sits still</div></div>
+    <div class="card"><div class="lbl">If Nifty Stays Flat</div><div class="val ${evRs>=0?'up':'down'}">${evRs>=0?'+':''}₹${Math.round(evRs).toLocaleString('en-IN')}</div><div class="sm">typical avg P&amp;L (no direction edge)</div></div>`;
   const moves=[-0.02,-0.015,-0.01,-0.005,0,0.005,0.01,0.015,0.02];
   let rows='';
   moves.forEach(mv=>{
@@ -828,9 +835,9 @@ function renderSim(){
   if(window.Chart){
     Chart.defaults.color='#8b949e';Chart.defaults.borderColor='#30363d';
     payoffChart=new Chart(document.getElementById('payoffChart'),{type:'line',data:{labels:xs,datasets:[
-      {label:`P&L at T+${hold} (₹/lot)`,data:t1,borderColor:'#58a6ff',borderWidth:2,pointRadius:0,tension:.15},
-      {label:'P&L at Expiry (₹/lot)',data:exp,borderColor:'#d29922',borderWidth:1.5,borderDash:[5,4],pointRadius:0},
-      {label:'Breakeven (₹0)',data:xs.map(()=>0),borderColor:'rgba(139,148,158,.45)',borderWidth:1,pointRadius:0}]},
+      {label:`Profit/Loss after ${hold} day(s)`,data:t1,borderColor:'#58a6ff',borderWidth:2,pointRadius:0,tension:.15},
+      {label:'Profit/Loss on Expiry Day',data:exp,borderColor:'#d29922',borderWidth:1.5,borderDash:[5,4],pointRadius:0},
+      {label:'Break-Even (₹0)',data:xs.map(()=>0),borderColor:'rgba(139,148,158,.45)',borderWidth:1,pointRadius:0}]},
       options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
       plugins:{legend:{labels:{boxWidth:12,font:{size:10}}}},
       scales:{x:{ticks:{maxTicksLimit:10,font:{size:9}}},y:{ticks:{font:{size:9}}}}}});
@@ -891,11 +898,11 @@ def page_predictions():
       '<div id="accEmpty" class="note"></div></div>'
       '<div class="panel"><h2>Prediction Log</h2><div class="tablewrap"><table id="scoreTable">'
       '<thead><tr><th>Predicted on</th><th>For date</th><th>Ref close</th><th>Predicted</th><th>P(up)</th><th>Actual</th><th>Abs err</th><th>Brier</th><th>Direction</th></tr></thead><tbody></tbody></table></div></div>'
-      '<div class="panel"><h2>Intraday Option Paper Trades (Open &rarr; Close &middot; roll750)</h2>'
-      '<div class="note">Theoretical 1-day ATM weekly option (5 DTE &rarr; 4 DTE, lot 75, 1.5% RT cost) logged only when <b>|P(up O&rarr;C) &minus; 50%| &ge; 8%</b>. Scored automatically against the real open and close.</div>'
+      '<div class="panel"><h2>Practice Option Trades (1-Day Tracker)</h2>'
+      '<div class="note">Tracks what would happen if you only bought a 1-lot option on strong days (<b>58%+ up = Call</b>, <b>42% or less = Put</b>) and waited on mixed days. Fees included.</div>'
       '<div class="score" id="ptCards"></div>'
       '<div class="tablewrap"><table id="ptTable"><thead><tr>'
-      '<th>For date</th><th>Signal</th><th>P(up O&rarr;C)</th><th>Strike</th><th>Open</th><th>Close</th><th>Prem in/out</th><th>P&amp;L (&#8377;/lot)</th><th>Result</th>'
+      '<th>Date</th><th>Plan</th><th>Chance Up</th><th>Strike</th><th>Open</th><th>Close</th><th>Buy &rarr; Sell</th><th>Profit / Loss</th><th>Result</th>'
       '</tr></thead><tbody></tbody></table></div></div>')
     script = r'''<script>
 const PAPER_TRADES=__PAPER__;
@@ -941,16 +948,17 @@ const ptGL=-ptActive.filter(t=>(t.pnl_rs||0)<0).reduce((a,t)=>a+t.pnl_rs,0);
 const ptPF=ptGL>0?(ptGW/ptGL).toFixed(2):(ptGW>0?'∞':'—');
 const ptPend=PAPER_TRADES.find(t=>t.actual_close==null);
 document.getElementById('ptCards').innerHTML=`
-  <div class="card"><div class="lbl">Scored trades</div><div class="val">${ptActive.length}</div><div class="sm">active signals only</div></div>
-  <div class="card"><div class="lbl">Option win rate</div><div class="val">${ptActive.length?(ptWins/ptActive.length*100).toFixed(0)+'%':'—'}</div><div class="sm">after 1.5% RT cost</div></div>
-  <div class="card"><div class="lbl">Paper P&amp;L</div><div class="val ${ptTot>=0?'up':'down'}">${ptActive.length?(ptTot>=0?'+':'')+'₹'+Math.round(ptTot).toLocaleString('en-IN'):'—'}</div><div class="sm">PF ${ptPF}</div></div>
-  <div class="card"><div class="lbl">Next setup</div><div class="val ${ptPend&&ptPend.signal==='BUY CALL'?'up':ptPend&&ptPend.signal==='BUY PUT'?'down':'neu'}">${ptPend?ptPend.signal:'—'}</div><div class="sm">${ptPend?'for '+ptPend.for_date:''}</div></div>`;
+  <div class="card"><div class="lbl">Completed Trades</div><div class="val">${ptActive.length}</div><div class="sm">strong-signal days only</div></div>
+  <div class="card"><div class="lbl">Winning Trades</div><div class="val">${ptActive.length?(ptWins/ptActive.length*100).toFixed(0)+'%':'—'}</div><div class="sm">after ~1.5% fees</div></div>
+  <div class="card"><div class="lbl">Practice Profit/Loss</div><div class="val ${ptTot>=0?'up':'down'}">${ptActive.length?(ptTot>=0?'+':'')+'₹'+Math.round(ptTot).toLocaleString('en-IN'):'—'}</div><div class="sm">simulated (not real money)</div></div>
+  <div class="card"><div class="lbl">Today's Plan</div><div class="val ${ptPend&&ptPend.signal==='BUY CALL'?'up':ptPend&&ptPend.signal==='BUY PUT'?'down':'neu'}">${ptPend?(ptPend.signal==='NO TRADE'?'WAIT':ptPend.signal):'—'}</div><div class="sm">${ptPend?'for '+ptPend.for_date:''}</div></div>`;
 const ptRows=PAPER_TRADES.slice().reverse().slice(0,40).map(t=>{
   const sc=t.signal==='BUY CALL'?'up':t.signal==='BUY PUT'?'down':'neu';
-  const res=t.actual_close==null?'<span class="neu">pending</span>':(!t.opt_type?'<span style="color:#8b949e">flat</span>':(t.pnl_rs>0?'<span class="up">✓ win</span>':'<span class="down">✗ loss</span>'));
+  const lbl=t.signal==='NO TRADE'?'WAIT':t.signal;
+  const res=t.actual_close==null?'<span class="neu">waiting</span>':(!t.opt_type?'<span style="color:#8b949e">sat out</span>':(t.pnl_rs>0?'<span class="up">✓ profit</span>':'<span class="down">✗ loss</span>'));
   const prem=(t.entry_prem!=null&&t.exit_prem!=null)?`₹${t.entry_prem.toFixed(1)}→₹${t.exit_prem.toFixed(1)}`:(t.est_prem!=null?`~₹${t.est_prem.toFixed(1)}`:'—');
   const pnl=(t.actual_close!=null&&t.opt_type)?`<span class="${t.pnl_rs>=0?'up':'down'}">${t.pnl_rs>=0?'+':''}₹${Math.round(t.pnl_rs).toLocaleString('en-IN')}</span>`:'—';
-  return `<tr><td>${t.for_date}</td><td class="${sc}"><b>${t.signal}</b></td><td>${(t.p_o2c*100).toFixed(1)}%</td><td>${t.strike||'—'}</td><td>${t.actual_open!=null?fmt(t.actual_open):'—'}</td><td>${t.actual_close!=null?fmt(t.actual_close):'—'}</td><td>${prem}</td><td>${pnl}</td><td>${res}</td></tr>`;
+  return `<tr><td>${t.for_date}</td><td class="${sc}"><b>${lbl}</b></td><td>${(t.p_o2c*100).toFixed(1)}%</td><td>${t.strike||'—'}</td><td>${t.actual_open!=null?fmt(t.actual_open):'—'}</td><td>${t.actual_close!=null?fmt(t.actual_close):'—'}</td><td>${prem}</td><td>${pnl}</td><td>${res}</td></tr>`;
 }).join('');
 document.querySelector('#ptTable tbody').innerHTML=ptRows||'<tr><td colspan="9" style="color:#8b949e">No paper trades logged yet.</td></tr>';
 </script>'''
