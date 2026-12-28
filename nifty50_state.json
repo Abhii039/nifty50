@@ -47268,6 +47268,15 @@ null
 0.0,
 12.6,
 0.007089
+],
+[
+"2026-12-28",
+25390.7,
+25280.8,
+25390.7,
+25163.6,
+0.0,
+12.94
 ]
 ],
 "predictions": [
@@ -48277,6 +48286,19 @@ null
 "pred_next": 25366.67,
 "p_up": 0.6449,
 "regime": "us up >0.5%",
+"actual": 25390.7,
+"dir_hit": true,
+"abs_err": 24.03,
+"pct_err": 0.095,
+"brier": 0.1261
+},
+{
+"made_on": "2026-12-28",
+"for_date": "2026-12-29",
+"ref_close": 25390.7,
+"pred_next": 25410.13,
+"p_up": 0.5727,
+"regime": "strong close",
 "actual": null,
 "dir_hit": null
 }
@@ -48296,6 +48318,25 @@ null
 "theta_day": -12.62,
 "delta": -0.494,
 "breakeven": 25152.7,
+"actual_open": 25280.8,
+"actual_close": 25390.7,
+"dir_hit": null,
+"pnl_rs": 0.0
+},
+{
+"made_on": "2026-12-28",
+"for_date": "2026-12-29",
+"signal": "BUY PUT",
+"opt_type": "P",
+"p_o2c": 0.3545,
+"ref_close": 25390.7,
+"strike": 25400.0,
+"dte": 5,
+"iv": 0.1294,
+"est_prem": 146.81,
+"theta_day": -13.12,
+"delta": -0.483,
+"breakeven": 25253.2,
 "actual_open": null,
 "actual_close": null,
 "dir_hit": null,
