@@ -98,7 +98,7 @@ const macdBull=m.line[N-1]>m.signal[N-1];
 const hi52=Math.max(...closes.slice(-250)),lo52=Math.min(...closes.slice(-250));
 const fdates=futureDates(dates[N-1],PROJ_DAYS);
 </script><script>
-const PAPER_TRADES=[{"made_on": "2026-12-24", "for_date": "2026-12-25", "signal": "NO TRADE", "opt_type": null, "p_o2c": 0.4912, "ref_close": 25280.4, "strike": null, "dte": 5, "iv": 0.126, "est_prem": 147.27, "theta_day": -12.62, "delta": -0.494, "breakeven": 25152.7, "actual_open": 25280.8, "actual_close": 25390.7, "dir_hit": null, "pnl_rs": 0.0}, {"made_on": "2026-12-28", "for_date": "2026-12-29", "signal": "BUY PUT", "opt_type": "P", "p_o2c": 0.3545, "ref_close": 25390.7, "strike": 25400.0, "dte": 5, "iv": 0.1294, "est_prem": 146.81, "theta_day": -13.12, "delta": -0.483, "breakeven": 25253.2, "actual_open": null, "actual_close": null, "dir_hit": null, "pnl_rs": null}];
+const PAPER_TRADES=[{"made_on": "2026-12-24", "for_date": "2026-12-25", "signal": "NO TRADE", "opt_type": null, "p_o2c": 0.4912, "ref_close": 25280.4, "strike": null, "dte": 5, "iv": 0.126, "est_prem": 147.27, "theta_day": -12.62, "delta": -0.494, "breakeven": 25152.7, "actual_open": 25280.8, "actual_close": 25390.7, "dir_hit": null, "pnl_rs": 0.0}, {"made_on": "2026-12-28", "for_date": "2026-12-29", "signal": "NO TRADE", "opt_type": null, "p_o2c": 0.4752, "ref_close": 25390.7, "strike": null, "dte": 5, "iv": 0.1294, "est_prem": 146.81, "theta_day": -13.12, "delta": -0.483, "breakeven": 25253.2, "actual_open": null, "actual_close": null, "dir_hit": null, "pnl_rs": null}];
 const scored=PREDICTIONS.filter(p=>p.actual!=null);
 const hits=scored.filter(p=>p.dir_hit).length;
 const briers=scored.filter(p=>p.brier!=null);

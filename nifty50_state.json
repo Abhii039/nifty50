@@ -47276,7 +47276,8 @@ null
 25390.7,
 25163.6,
 0.0,
-12.94
+12.94,
+-0.001611
 ]
 ],
 "predictions": [
@@ -48326,11 +48327,11 @@ null
 {
 "made_on": "2026-12-28",
 "for_date": "2026-12-29",
-"signal": "BUY PUT",
-"opt_type": "P",
-"p_o2c": 0.3545,
+"signal": "NO TRADE",
+"opt_type": null,
+"p_o2c": 0.4752,
 "ref_close": 25390.7,
-"strike": 25400.0,
+"strike": null,
 "dte": 5,
 "iv": 0.1294,
 "est_prem": 146.81,
