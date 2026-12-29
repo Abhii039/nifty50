@@ -98,7 +98,7 @@ const macdBull=m.line[N-1]>m.signal[N-1];
 const hi52=Math.max(...closes.slice(-250)),lo52=Math.min(...closes.slice(-250));
 const fdates=futureDates(dates[N-1],PROJ_DAYS);
 </script><script>
-const SIGNAL={"p_o2c": 0.4089, "edge": -0.0911, "min_edge": 0.08, "window": 750, "train_n": 750, "signal": "BUY PUT", "opt_type": "P", "features": {"us_ret": 0.0, "has_us": 0.0, "r1": -0.00458, "r2": 0.00435, "r5": -0.01132, "close_pos": -0.03675, "vix": -0.19, "vix_chg": 0.01236, "gap_prev": 0.00042}, "weights": {"us_ret": -0.1354, "has_us": 0.0878, "r1": -0.1412, "r2": 0.0791, "r5": -0.1477, "close_pos": -0.01, "vix": 0.1634, "vix_chg": 0.0776, "gap_prev": 0.1803}};
+const SIGNAL={"p_o2c": 0.5388, "edge": 0.0388, "min_edge": 0.08, "window": 750, "train_n": 750, "signal": "NO TRADE", "opt_type": null, "features": {"us_ret": -0.00378, "has_us": 1.0, "r1": -0.00458, "r2": 0.00435, "r5": -0.01132, "close_pos": -0.03675, "vix": -0.19, "vix_chg": 0.01236, "gap_prev": 0.00042}, "weights": {"us_ret": -0.1354, "has_us": 0.0878, "r1": -0.1412, "r2": 0.0791, "r5": -0.1477, "close_pos": -0.01, "vix": 0.1634, "vix_chg": 0.0776, "gap_prev": 0.1803}};
 function normPdf(x){return Math.exp(-0.5*x*x)/Math.sqrt(2*Math.PI);}
 function bsGreeks(S,K,T,r,sig,type){
   if(T<=0||sig<=0){const p=type==='C'?Math.max(0,S-K):Math.max(0,K-S);return{price:p,delta:type==='C'?(S>K?1:0):(S<K?-1:0),thetaDay:0,gamma:0};}

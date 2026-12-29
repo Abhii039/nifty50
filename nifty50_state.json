@@ -47286,7 +47286,8 @@ null
 25428.9,
 25141.8,
 0.0,
-13.1
+13.1,
+-0.003777
 ]
 ],
 "predictions": [
@@ -48368,17 +48369,17 @@ null
 {
 "made_on": "2026-12-29",
 "for_date": "2026-12-30",
-"signal": "BUY PUT",
-"opt_type": "P",
-"p_o2c": 0.4089,
+"signal": "NO TRADE",
+"opt_type": null,
+"p_o2c": 0.5388,
 "ref_close": 25274.8,
-"strike": 25250.0,
+"strike": null,
 "dte": 5,
 "iv": 0.131,
-"est_prem": 131.97,
-"theta_day": -13.29,
-"delta": -0.448,
-"breakeven": 25118.0,
+"est_prem": 179.24,
+"theta_day": -17.78,
+"delta": 0.552,
+"breakeven": 25429.2,
 "actual_open": null,
 "actual_close": null,
 "dir_hit": null,
