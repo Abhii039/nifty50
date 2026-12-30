@@ -47288,6 +47288,15 @@ null
 0.0,
 13.1,
 -0.003777
+],
+[
+"2026-12-30",
+25078.7,
+25322.3,
+25496.3,
+25027.2,
+0.0,
+13.39
 ]
 ],
 "predictions": [
@@ -48323,6 +48332,19 @@ null
 "pred_next": 25290.24,
 "p_up": 0.5319,
 "regime": "plain",
+"actual": 25078.7,
+"dir_hit": false,
+"abs_err": 211.54,
+"pct_err": 0.844,
+"brier": 0.28292
+},
+{
+"made_on": "2026-12-30",
+"for_date": "2026-12-31",
+"ref_close": 25078.7,
+"pred_next": 25080.42,
+"p_up": 0.4841,
+"regime": "two down days",
 "actual": null,
 "dir_hit": null
 }
@@ -48380,6 +48402,25 @@ null
 "theta_day": -17.78,
 "delta": 0.552,
 "breakeven": 25429.2,
+"actual_open": 25322.3,
+"actual_close": 25078.7,
+"dir_hit": null,
+"pnl_rs": 0.0
+},
+{
+"made_on": "2026-12-30",
+"for_date": "2026-12-31",
+"signal": "NO TRADE",
+"opt_type": null,
+"p_o2c": 0.4278,
+"ref_close": 25078.7,
+"strike": null,
+"dte": 5,
+"iv": 0.1339,
+"est_prem": 156.27,
+"theta_day": -13.44,
+"delta": -0.496,
+"breakeven": 24943.7,
 "actual_open": null,
 "actual_close": null,
 "dir_hit": null,
