@@ -47298,6 +47298,15 @@ null
 0.0,
 13.39,
 -0.010169
+],
+[
+"2026-12-31",
+25309.9,
+25113.4,
+25309.9,
+25045.1,
+0.0,
+13.39
 ]
 ],
 "predictions": [
@@ -48346,6 +48355,19 @@ null
 "pred_next": 24985.77,
 "p_up": 0.3814,
 "regime": "us down >0.5%",
+"actual": 25309.9,
+"dir_hit": false,
+"abs_err": 324.13,
+"pct_err": 1.281,
+"brier": 0.38267
+},
+{
+"made_on": "2026-12-31",
+"for_date": "2027-01-01",
+"ref_close": 25309.9,
+"pred_next": 25329.08,
+"p_up": 0.5719,
+"regime": "strong close",
 "actual": null,
 "dir_hit": null
 }
@@ -48422,6 +48444,25 @@ null
 "theta_day": -17.9,
 "delta": 0.504,
 "breakeven": 25257.3,
+"actual_open": 25113.4,
+"actual_close": 25309.9,
+"dir_hit": null,
+"pnl_rs": 0.0
+},
+{
+"made_on": "2026-12-31",
+"for_date": "2027-01-01",
+"signal": "BUY PUT",
+"opt_type": "P",
+"p_o2c": 0.3222,
+"ref_close": 25309.9,
+"strike": 25300.0,
+"dte": 5,
+"iv": 0.1339,
+"est_prem": 142.46,
+"theta_day": -13.64,
+"delta": -0.464,
+"breakeven": 25157.5,
 "actual_open": null,
 "actual_close": null,
 "dir_hit": null,
